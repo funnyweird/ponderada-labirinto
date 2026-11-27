@@ -1,141 +1,86 @@
-# Projeto Culling Games (cg)
+# Ponderada: Desafio de Navegação Autônoma (labirinto)
 
-Este documento fornece um tutorial sobre como construir, executar e interagir
-com o projeto Culling Games ROS 2.
+**Aluno:** Paulo Victor Batista de Souza · Turma 2026-2B-T16 · Módulo 8 (Navegação autônoma)
 
-## 1. Construindo o Workspace
+Solução das duas partes do desafio no simulador **Culling Games** ([rmnicola/culling_games](https://github.com/rmnicola/culling_games)). As instruções originais do simulador estão em [README_simulador.md](README_simulador.md).
 
-Antes de executar qualquer parte do projeto, você precisa construir os pacotes.
-Navegue até a raiz do workspace e execute:
+| Arquivo | O que faz |
+| --- | --- |
+| [`parte1.py`](parte1.py) | Parte 1: pega o mapa pronto (`/get_map`), acha a rota mais curta com **BFS** e conduz o robô até o alvo. |
+| [`parte2.py`](parte2.py) | Parte 2: explora o labirinto **sem mapa** com **DFS + backtracking**, monta o mapa e prova que ele reproduz a rota da parte 1. |
+| [`mapa_criado.csv`](mapa_criado.csv) | Mapa gerado pela parte 2 numa execução real (mesmo formato dos mapas do simulador). |
+
+## Parte 1: navegação com mapa
+
+O labirinto é uma grade de células. Cada célula livre (`f`) vira um **vértice** de um grafo, ligado por **arestas** às vizinhas de cima, baixo, esquerda e direita. Paredes (`b`) não entram no grafo.
+
+Como todo passo custa o mesmo, a rota mais curta sai de uma **busca em largura (BFS)**:
+
+1. Começa na célula do robô (`r`) e coloca-a numa fila.
+2. Tira a primeira célula da fila e coloca na fila as vizinhas livres ainda não vistas, anotando em `veio_de` de qual célula e por qual direção cada uma foi alcançada.
+3. Repete até alcançar o alvo (`t`). A busca avança em "ondas" (1 passo, 2 passos, ...), então a primeira vez que encosta no alvo é pelo caminho mínimo.
+4. Refaz o caminho de trás para frente usando `veio_de` e envia as direções, uma por vez, pelo serviço `/move_command`.
+
+Complexidade: O(V + E), em que V é o número de células livres e E o de ligações entre elas.
+
+## Parte 2: mapeamento do labirinto
+
+O robô começa sem conhecer o mapa. A cada posição ele lê o tópico `/culling_games/robot_sensors`, que mostra as 8 células em volta, e anota tudo num mapa próprio. A posição é contada a partir do início, que vira a origem (0, 0), somando os movimentos que deram certo.
+
+**Exploração por busca em profundidade (DFS) com backtracking:**
+
+1. Se existe uma vizinha livre ainda não visitada, o robô vai até ela e guarda a direção numa pilha.
+2. Se não existe (beco sem saída), ele desfaz o último movimento da pilha, voltando pelo mesmo caminho.
+3. Quando a pilha esvazia, ele voltou ao início sem nada novo: o labirinto inteiro foi visitado.
+
+O robô **não pisa no alvo** durante a exploração, porque o simulador encerra o jogo quando isso acontece; o alvo só é anotado ao aparecer nos sensores. Células nunca vistas contam como parede.
+
+**Prova de que o mapa criado é suficiente:**
+
+1. Roda o mesmo BFS da parte 1 sobre o mapa criado.
+2. Compara essa rota com a rota calculada sobre o mapa real (`/get_map`).
+3. Reinicia o labirinto (`/reset`) e executa a rota do mapa criado, conferindo que o robô chega ao alvo.
+
+### Resultado de uma execução
+
+```
+Explorando sem mapa...
+Exploracao terminou em 780 movimentos; 841 celulas anotadas.
+Mapa salvo em mapa_criado.csv
+Rota pelo mapa criado: 102 passos
+Rota pelo mapa real:   102 passos
+Rotas identicas!
+Executando a rota do mapa criado...
+Chegou ao alvo!
+```
+
+### Problema encontrado: leitura atrasada dos sensores
+
+Na primeira versão, a rota do mapa criado tinha 101 passos (contra 102 do mapa real) e batia numa parede. O simulador publica os sensores a cada 10 ms e as mensagens ficavam numa fila: depois de um movimento, o programa às vezes usava uma leitura de **antes** do movimento e anotava paredes no lugar errado, criando um atalho que não existe.
+
+Correções:
+- assinatura com fila de tamanho 1 (`KEEP_LAST`, `depth=1`), guardando só a leitura mais recente;
+- depois de cada movimento, esperar 50 ms e descartar a primeira leitura recebida;
+- se o robô bater numa parede que o mapa dava como livre, corrigir a anotação e seguir.
+
+## Como rodar
+
+O ROS 2 Jazzy foi instalado só na pasta do projeto com o [pixi](https://pixi.sh) e o canal RoboStack (configuração em `pixi.toml`), sem precisar de `sudo`.
 
 ```bash
+# instalar o ambiente (uma vez)
+curl -fsSL https://pixi.sh/install.sh | sh
+pixi install
+
+# compilar o simulador
+pixi shell
 colcon build
-```
-
-Este comando irá compilar todos os pacotes (`cg`, `cg_interfaces`, `cg_teleop`).
-Lembre-se de "source" o workspace em qualquer novo terminal que você abrir:
-
-```bash
 source install/setup.bash
-```
 
-## 2. Executando o Jogo
-
-O jogo principal é uma janela Pygame que exibe o labirinto e o movimento do
-robô.
-
-Para iniciar o jogo, execute o seguinte comando em um terminal:
-
-```bash
+# terminal 1: simulador
 ros2 run cg maze
+
+# terminal 2 (pixi shell + source install/setup.bash)
+python3 parte1.py
+python3 parte2.py
 ```
-
-### Opções de Carregamento do Labirinto
-
-Você pode especificar como o labirinto é carregado usando argumentos adicionais:
-
-*   **Carregar um Labirinto Aleatório (Padrão):** Se nenhum argumento for fornecido, o jogo selecionará um labirinto aleatório do diretório `src/cg/maps`.
-    ```bash
-    ros2 run cg maze
-    ```
-*   **Carregar um Labirinto Específico:** Para carregar um labirinto pelo nome do arquivo (por exemplo, `test.csv`):
-    ```bash
-    ros2 run cg maze -- --map test.csv
-    ```
-*   **Gerar um Novo Labirinto:** Para gerar um novo labirinto aleatório e usá-lo imediatamente (esta opção tem precedência sobre `--map`):
-    ```bash
-    ros2 run cg maze -- --generate
-    ```
-
-## 3. Controlando o Robô
-
-Existem duas maneiras de controlar o robô: usando o nó de teleoperação fornecido
-ou enviando chamadas de serviço.
-
-### Método A: Usando o Nó de Teleoperação por Teclado
-
-Esta é a maneira mais fácil de jogar.
-
-1.  Em um **terminal separado** (enquanto o comando `ros2 run cg maze` ainda
-    estiver em execução), inicie o nó de teleoperação:
-    ```bash
-    ros2 run cg_teleop teleop_keyboard
-    ```
-2.  O terminal exibirá as teclas de atalho. Use as seguintes teclas neste
-    terminal para mover o robô na janela do jogo:
-    *   **Cima:** `w`, `k`, ou a tecla Seta para Cima
-    *   **Baixo:** `s`, `j`, ou a tecla Seta para Baixo
-    *   **Esquerda:** `a`, `h`, ou a tecla Seta para Esquerda
-    *   **Direita:** `d`, `l`, ou a tecla Seta para Direita
-
-### Método B: Enviando Chamadas de Serviço Manuais
-
-Você também pode enviar comandos de movimento individuais usando o serviço
-`/move_command`. Isso é útil para scripts ou depuração.
-
-Para mover o robô um passo, use o comando `ros2 service call`. Por exemplo, para
-mover para cima:
-
-```bash
-ros2 service call /move_command cg_interfaces/srv/MoveCmd "{direction: 'up'}"
-```
-
-Substitua `'up'` por `'down'`, `'left'` ou `'right'` para outras direções.
-
-## 4. Sensoriamento do Ambiente
-
-O robô publica continuamente seus arredores imediatos em um tópico. Isso simula
-dados de sensores, mostrando o que está nas 8 células adjacentes (incluindo
-diagonais).
-
-*   **Tópico:** `/culling_games/robot_sensors`
-*   **Tipo de Mensagem:** `cg_interfaces/msg/RobotSensors`
-
-Para ver esses dados em tempo real, abra um novo terminal e execute:
-
-```bash
-ros2 topic echo /culling_games/robot_sensors
-```
-
-Você verá um fluxo de mensagens mostrando o que está nas células `up`, `down`,
-`left`, `right`, `up_left`, etc., em relação ao robô.
-
-## 5. Reiniciando o Jogo
-
-O serviço `/reset` permite reiniciar o tabuleiro do jogo. Ele suporta dois
-modos.
-
-### Reiniciando o Labirinto Atual
-
-Se você quiser tentar o *mesmo* labirinto novamente desde o início.
-
-*   **Com Teleoperação:** Pressione a tecla `r` no terminal `cg_teleop`.
-*   **Comando Manual:**
-    ```bash
-    ros2 service call /reset cg_interfaces/srv/Reset "{is_random: false}"
-    ```
-
-### Carregando um Novo Labirinto Aleatório
-
-Se você quiser um novo desafio com um labirinto novo e selecionado
-aleatoriamente.
-
-*   **Com Teleoperação:** Pressione a tecla `n` no terminal `cg_teleop`.
-*   **Comando Manual:**
-    ```bash
-    ros2 service call /reset cg_interfaces/srv/Reset "{is_random: true}"
-    ```
-A resposta do serviço informará o nome do arquivo do novo labirinto que foi
-carregado.
-
-## 6. Obtendo os Dados Completos do Labirinto
-
-Se você quiser obter o layout de todo o labirinto atual (por exemplo, para
-construir um mapa externo), você pode usar o serviço `/get_map`.
-
-```bash
-ros2 service call /get_map cg_interfaces/srv/GetMap
-```
-
-Isso retornará uma representação "achatada" da grade do labirinto e suas
-dimensões.

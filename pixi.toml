@@ -1,0 +1,19 @@
+[workspace]
+authors = ["Paulo Victor Batista <paulo.souza@sou.inteli.edu.br>"]
+channels = ['robostack-jazzy', 'conda-forge']
+name = "culling_games"
+platforms = ['linux-64']
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+ros-jazzy-ros-base = ">=0.11.0,<0.12"
+colcon-common-extensions = ">=0.3.0,<0.4"
+pygame = ">=2.6.1,<3"
+setuptools = ">=84.2.1,<85"
+compilers = ">=2.0.0,<3"
+cmake = ">=4.5.1,<5"
+pkg-config = ">=0.29.2,<0.30"
+make = ">=4.4.1,<5"
+ninja = ">=1.13.2,<2"
